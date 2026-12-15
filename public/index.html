@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Linked Chat</title>
+<style>
+/* No flexbox, no position:fixed, no CSS variables: keeps this working on iOS 4+ Safari. */
+html, body { margin: 0; padding: 0; }
+body { background: #ece5dd; font-family: Helvetica, Arial, sans-serif; font-size: 16px; color: #111; -webkit-text-size-adjust: 100%; }
+.bar { background: #075e54; color: #fff; height: 44px; line-height: 44px; padding: 0 10px; font-size: 18px; font-weight: bold; overflow: hidden; white-space: nowrap; }
+.bar .l { float: left; margin-right: 10px; }
+.bar .r { float: right; margin-left: 10px; }
+.bar a { color: #fff; text-decoration: none; font-weight: normal; font-size: 16px; }
+.pad { padding: 14px; }
+.card { background: #fff; padding: 14px; margin: 14px; -webkit-border-radius: 8px; border-radius: 8px; }
+input[type=text], input[type=password], input[type=tel] { width: 100%; -webkit-box-sizing: border-box; box-sizing: border-box; font-size: 16px; padding: 9px; border: 1px solid #bbb; -webkit-border-radius: 6px; border-radius: 6px; -webkit-appearance: none; background: #fff; }
+button { font-size: 16px; padding: 9px 14px; border: 0; background: #128c7e; color: #fff; -webkit-border-radius: 6px; border-radius: 6px; }
+button[disabled] { background: #9bbdb8; }
+.err { color: #b00020; margin-top: 8px; min-height: 1em; }
+.muted { color: #666; font-size: 14px; }
+.qr { text-align: center; }
+.qr img { width: 280px; height: 280px; max-width: 100%; }
+.code { font-size: 28px; letter-spacing: 3px; font-weight: bold; text-align: center; padding: 10px 0; }
+.chat { background: #fff; padding: 10px 12px; border-bottom: 1px solid #ddd; }
+.chat .top { overflow: hidden; }
+.chat .name { font-weight: bold; overflow: hidden; white-space: nowrap; }
+.chat .time { float: right; font-size: 12px; color: #888; margin-left: 8px; }
+.chat .last { color: #666; font-size: 14px; white-space: nowrap; overflow: hidden; }
+.badge { float: right; background: #25d366; color: #fff; -webkit-border-radius: 10px; border-radius: 10px; padding: 0 7px; font-size: 12px; margin-left: 6px; line-height: 18px; }
+.row { padding: 2px 8px; text-align: left; }
+.row.me { text-align: right; }
+.b { display: inline-block; max-width: 80%; padding: 6px 9px; -webkit-border-radius: 8px; border-radius: 8px; background: #fff; text-align: left; white-space: pre-wrap; word-wrap: break-word; }
+.me .b { background: #dcf8c6; }
+.who { font-size: 12px; font-weight: bold; color: #128c7e; }
+.meta { font-size: 11px; color: #888; text-align: right; }
+.compose { background: #f0f0f0; padding: 6px; border-top: 1px solid #ccc; }
+.compose table { width: 100%; border-collapse: collapse; }
+.compose td { padding: 0; vertical-align: middle; }
+.compose td.btn { width: 70px; padding-left: 6px; }
+.compose button { width: 100%; }
+.newchat { padding: 8px; background: #f0f0f0; }
+#msgs { padding: 6px 0; min-height: 200px; }
+</style>
+</head>
+<body>
+
+<div id="scr-login" style="display:none">
+  <div class="bar">Linked Chat</div>
+  <div class="card">
+    <p>Enter the password set on your server.</p>
+    <form id="loginForm" action="#" onsubmit="return false;">
+      <input type="password" id="pw" autocapitalize="off" autocorrect="off">
+      <div class="err" id="loginErr"></div>
+      <button type="submit" id="loginBtn">Sign in</button>
+    </form>
+  </div>
+</div>
+
+<div id="scr-link" style="display:none">
+  <div class="bar">Link your WhatsApp</div>
+  <div class="card">
+    <div id="linkMsg">Starting&hellip;</div>
+    <div class="qr" id="qrBox"></div>
+    <p class="muted" id="qrHelp" style="display:none">On the phone that has WhatsApp: Settings &rarr; Linked devices &rarr; Link a device, then scan this code.</p>
+  </div>
+  <div class="card">
+    <b>Or link with a phone number</b>
+    <p class="muted">Use this if WhatsApp is on the same device you are using now. Enter the number with country code, digits only, then type the 8-character code into WhatsApp &rarr; Linked devices &rarr; Link with phone number instead.</p>
+    <form id="pairForm" action="#" onsubmit="return false;">
+      <input type="tel" id="phone" placeholder="e.g. 628123456789">
+      <div class="err" id="pairErr"></div>
+      <div class="code" id="pairCode"></div>
+      <button type="submit" id="pairBtn">Get code</button>
+    </form>
+  </div>
+</div>
+
+<div id="scr-chats" style="display:none">
+  <div class="bar"><span class="r"><a href="#" id="logoutLink">Log out</a></span>Chats</div>
+  <div class="newchat">
+    <form id="newForm" action="#" onsubmit="return false;">
+      <table width="100%" cellspacing="0" cellpadding="0"><tr>
+        <td><input type="tel" id="newNum" placeholder="New chat: number with country code"></td>
+        <td width="70" style="padding-left:6px"><button type="submit" style="width:100%">Open</button></td>
+      </tr></table>
+    </form>
+  </div>
+  <div id="chatList"></div>
+</div>
+
+<div id="scr-chat" style="display:none">
+  <div class="bar"><span class="l"><a href="#" id="backLink">&lsaquo; Back</a></span><span id="chatTitle"></span></div>
+  <div id="msgs"></div>
+  <div class="compose">
+    <form id="sendForm" action="#" onsubmit="return false;">
+      <table cellspacing="0" cellpadding="0"><tr>
+        <td><input type="text" id="msgText" placeholder="Message" autocomplete="off"></td>
+        <td class="btn"><button type="submit" id="sendBtn">Send</button></td>
+      </tr></table>
+    </form>
+  </div>
+</div>
+
+<script>
+// ES5 only. No fetch, no arrow functions, no let/const, no Promise, no bind.
+(function () {
+  var token = '';
+  var screens = ['login', 'link', 'chats', 'chat'];
+  var current = '';
+  var busy = {};
+  var timers = {};
+  var openJid = null;
+  var lastSig = '';
+
+  function $(id) { return document.getElementById(id); }
+
+  function show(name) {
+    for (var i = 0; i < screens.length; i++) {
+      $('scr-' + screens[i]).style.display = (screens[i] === name) ? 'block' : 'none';
+    }
+    current = name;
+  }
+
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.appendChild(document.createTextNode(text));
+    return e;
+  }
+
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
+  function fmtTime(ts) {
+    if (!ts) return '';
+    var d = new Date(ts * 1000);
+    var now = new Date();
+    var hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    if (d.toDateString() === now.toDateString()) return hm;
+    return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + hm;
+  }
+
+  function xhr(method, url, body, cb) {
+    var x = new XMLHttpRequest();
+    var u = url;
+    if (method === 'GET') u += (url.indexOf('?') < 0 ? '?' : '&') + '_=' + new Date().getTime();
+    x.open(method, u, true);
+    x.setRequestHeader('X-Auth', encodeURIComponent(token));
+    if (body) x.setRequestHeader('Content-Type', 'application/json');
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var data = null;
+      try { data = JSON.parse(x.responseText); } catch (e) { data = null; }
+      cb(x.status, data);
+    };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+
+  function stopTimers() {
+    for (var k in timers) { if (timers.hasOwnProperty(k)) { clearTimeout(timers[k]); timers[k] = null; } }
+  }
+
+  // ------------------------------------------------------------- login
+  function showLogin(msg) {
+    stopTimers();
+    try { sessionStorage.removeItem('lc_t'); } catch (e) {}
+    token = '';
+    clear($('loginErr'));
+    $('loginErr').appendChild(document.createTextNode(msg || ''));
+    show('login');
+  }
+
+  $('loginForm').onsubmit = function () {
+    token = $('pw').value;
+    $('loginBtn').disabled = true;
+    xhr('GET', '/api/status', null, function (code, d) {
+      $('loginBtn').disabled = false;
+      if (code === 200 && d) {
+        try { sessionStorage.setItem('lc_t', token); } catch (e) {}
+        startPolling();
+      } else if (code === 429) {
+        showLogin('Too many attempts. Wait a few minutes.');
+      } else if (code === 401) {
+        showLogin('Wrong password.');
+      } else {
+        showLogin('Cannot reach the server.');
+      }
+    });
+    return false;
+  };
+
+  // ------------------------------------------------------------ status
+  function pollStatus() {
+    if (busy.status) return;
+    busy.status = true;
+    xhr('GET', '/api/status', null, function (code, d) {
+      busy.status = false;
+      if (code === 401 || code === 429) { showLogin(code === 401 ? 'Session expired.' : 'Too many attempts.'); return; }
+      if (code === 200 && d) onStatus(d);
+      var wait = (d && d.status === 'connected') ? 8000 : 2000;
+      timers.status = setTimeout(pollStatus, wait);
+    });
+  }
+
+  function onStatus(d) {
+    if (d.status === 'connected') {
+      if (current === 'link' || current === 'login' || current === '') {
+        show('chats');
+        loadChats();
+      }
+      return;
+    }
+    if (current !== 'link') {
+      show('link');
+      lastSig = '';
+    }
+    var msg = 'Starting…';
+    if (d.status === 'qr') msg = 'Scan this QR code with another phone that has WhatsApp.';
+    else if (d.status === 'connecting') msg = 'Connecting to WhatsApp…';
+    else if (d.status === 'loggedout') msg = 'Logged out. Getting a new QR code…';
+    clear($('linkMsg')); $('linkMsg').appendChild(document.createTextNode(msg));
+
+    var box = $('qrBox');
+    if (d.qr) {
+      var img = box.firstChild;
+      if (!img || img.getAttribute('src') !== d.qr) {
+        clear(box);
+        img = document.createElement('img');
+        img.setAttribute('src', d.qr);
+        img.setAttribute('alt', 'QR code');
+        box.appendChild(img);
+      }
+      $('qrHelp').style.display = 'block';
+    } else {
+      clear(box);
+      $('qrHelp').style.display = 'none';
+    }
+    clear($('pairCode'));
+    if (d.pairingCode) $('pairCode').appendChild(document.createTextNode(d.pairingCode));
+  }
+
+  $('pairForm').onsubmit = function () {
+    clear($('pairErr'));
+    $('pairBtn').disabled = true;
+    xhr('POST', '/api/pair', { phone: $('phone').value }, function (code, d) {
+      $('pairBtn').disabled = false;
+      if (code === 200 && d && d.code) {
+        clear($('pairCode')); $('pairCode').appendChild(document.createTextNode(d.code));
+      } else {
+        $('pairErr').appendChild(document.createTextNode((d && d.error) || 'Request failed.'));
+      }
+    });
+    return false;
+  };
+
+  // ------------------------------------------------------------- chats
+  function loadChats() {
+    if (current !== 'chats') return;
+    if (busy.chats) return;
+    busy.chats = true;
+    xhr('GET', '/api/chats', null, function (code, d) {
+      busy.chats = false;
+      if (code === 200 && d && current === 'chats') renderChats(d);
+      clearTimeout(timers.chats);
+      timers.chats = setTimeout(loadChats, 5000);
+    });
+  }
+
+  function makeOpener(jid, name) {
+    return function () { openChat(jid, name); return false; };
+  }
+
+  function renderChats(list) {
+    var box = $('chatList');
+    clear(box);
+    if (!list.length) {
+      var p = el('div', 'pad muted', 'No chats yet. New messages will show up here. Use the box above to start one.');
+      box.appendChild(p);
+      return;
+    }
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      var row = el('div', 'chat');
+      var top = el('div', 'top');
+      top.appendChild(el('span', 'time', fmtTime(c.ts)));
+      if (c.unread > 0) top.appendChild(el('span', 'badge', '' + c.unread));
+      top.appendChild(el('div', 'name', c.name));
+      row.appendChild(top);
+      row.appendChild(el('div', 'last', c.last));
+      row.onclick = makeOpener(c.jid, c.name);
+      box.appendChild(row);
+    }
+  }
+
+  $('newForm').onsubmit = function () {
+    var digits = $('newNum').value.replace(/\D/g, '');
+    if (digits.length < 7) { alert('Enter the full number with country code.'); return false; }
+    $('newNum').value = '';
+    openChat(digits + '@s.whatsapp.net', '+' + digits);
+    return false;
+  };
+
+  $('logoutLink').onclick = function () {
+    if (confirm('Unlink this device from WhatsApp?')) {
+      xhr('POST', '/api/logout', {}, function () {});
+    }
+    return false;
+  };
+
+  // -------------------------------------------------------------- chat
+  function openChat(jid, name) {
+    openJid = jid;
+    lastSig = '';
+    clear($('chatTitle')); $('chatTitle').appendChild(document.createTextNode(name));
+    clear($('msgs'));
+    clearTimeout(timers.chats);
+    show('chat');
+    loadMessages(true);
+    window.scrollTo(0, 0);
+  }
+
+  $('backLink').onclick = function () {
+    openJid = null;
+    clearTimeout(timers.msgs);
+    show('chats');
+    loadChats();
+    return false;
+  };
+
+  function loadMessages(forceScroll) {
+    if (current !== 'chat' || !openJid) return;
+    if (busy.msgs) return;
+    busy.msgs = true;
+    var jid = openJid;
+    xhr('GET', '/api/messages?jid=' + encodeURIComponent(jid), null, function (code, d) {
+      busy.msgs = false;
+      if (code === 200 && d && jid === openJid && current === 'chat') renderMessages(d.messages, forceScroll);
+      clearTimeout(timers.msgs);
+      timers.msgs = setTimeout(function () { loadMessages(false); }, 3000);
+    });
+  }
+
+  function renderMessages(list, forceScroll) {
+    var last = list.length ? list[list.length - 1].id : '';
+    var sig = list.length + ':' + last;
+    if (sig === lastSig) return;
+    lastSig = sig;
+    var nearBottom = (window.pageYOffset + window.innerHeight) >= (document.body.scrollHeight - 120);
+    var box = $('msgs');
+    clear(box);
+    if (!list.length) {
+      box.appendChild(el('div', 'pad muted', 'No messages loaded for this chat yet.'));
+    }
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      var row = el('div', 'row' + (m.fromMe ? ' me' : ''));
+      var b = el('div', 'b');
+      if (m.who) b.appendChild(el('div', 'who', m.who));
+      b.appendChild(el('div', null, m.text));
+      b.appendChild(el('div', 'meta', fmtTime(m.ts)));
+      row.appendChild(b);
+      box.appendChild(row);
+    }
+    if (forceScroll || nearBottom) window.scrollTo(0, document.body.scrollHeight);
+  }
+
+  $('sendForm').onsubmit = function () {
+    var text = $('msgText').value;
+    if (!text.replace(/\s/g, '') || !openJid) return false;
+    $('sendBtn').disabled = true;
+    xhr('POST', '/api/send', { jid: openJid, text: text }, function (code, d) {
+      $('sendBtn').disabled = false;
+      if (code === 200) {
+        $('msgText').value = '';
+        busy.msgs = false;
+        loadMessages(true);
+      } else {
+        alert((d && d.error) || 'Could not send the message.');
+      }
+    });
+    return false;
+  };
+
+  // ------------------------------------------------------------- start
+  function startPolling() {
+    stopTimers();
+    busy = {};
+    current = '';
+    pollStatus();
+  }
+
+  // The iOS app opens the page as /#t=<random launch token> so no sign-in screen is needed.
+  try {
+    var mt = (window.location.hash || '').match(/[#&]t=([0-9a-fA-F]+)/);
+    if (mt) {
+      token = mt[1];
+      try { sessionStorage.setItem('lc_t', token); } catch (e2) {}
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+    }
+  } catch (e) {}
+  if (!token) {
+    try { token = sessionStorage.getItem('lc_t') || ''; } catch (e) { token = ''; }
+  }
+  if (token) {
+    startPolling();
+  } else {
+    show('login');
+  }
+})();
+</script>
+</body>
+</html>

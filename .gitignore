@@ -1,0 +1,7 @@
+node_modules/
+auth_state/
+*.log
+ios-app/nodejs-project/
+ios-app/Frameworks/
+ios-app/*.xcodeproj
+ios-app/Config/
