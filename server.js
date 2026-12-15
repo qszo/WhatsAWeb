@@ -46,14 +46,39 @@ let makeWASocket, useMultiFileAuthState, DisconnectReason,
 
 async function loadBaileys() {
   // Node 18 (used by nodejs-mobile on iOS) lacks the global Web Crypto object Baileys expects.
-  if (!globalThis.crypto) globalThis.crypto = crypto.webcrypto;
-  const baileys = await import('@whiskeysockets/baileys');
-  makeWASocket = baileys.default || baileys.makeWASocket;
-  useMultiFileAuthState = baileys.useMultiFileAuthState;
-  DisconnectReason = baileys.DisconnectReason;
-  fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
-  Browsers = baileys.Browsers;
-  normalizeMessageContent = baileys.normalizeMessageContent;
+  if (!globalThis.crypto) {
+    try { globalThis.crypto = crypto.webcrypto; } catch (e) {}
+  }
+
+  const mod = await import('@whiskeysockets/baileys');
+  // ESM interop: depending on bundler/Node version the useful exports can be on
+  // mod, mod.default, or mod.default.default. Walk until we find makeWASocket.
+  var root = mod;
+  if (root && root.default && typeof root.default !== 'function' && !root.makeWASocket) {
+    root = root.default;
+  }
+  if (root && root.default && typeof root.default === 'function' && !root.makeWASocket) {
+    // default export IS makeWASocket
+    makeWASocket = root.default;
+  } else if (typeof root === 'function') {
+    makeWASocket = root;
+  } else {
+    makeWASocket = root.makeWASocket || (root.default && root.default.makeWASocket);
+  }
+
+  useMultiFileAuthState = root.useMultiFileAuthState || mod.useMultiFileAuthState;
+  DisconnectReason = root.DisconnectReason || mod.DisconnectReason;
+  fetchLatestBaileysVersion = root.fetchLatestBaileysVersion || mod.fetchLatestBaileysVersion;
+  Browsers = root.Browsers || mod.Browsers;
+  normalizeMessageContent = root.normalizeMessageContent || mod.normalizeMessageContent;
+
+  if (typeof makeWASocket !== 'function') {
+    // Last-resort dump so node.log shows the real shape of the module
+    console.error('[wa] Baileys import keys:', Object.keys(mod));
+    if (mod.default) console.error('[wa] Baileys.default keys:', typeof mod.default, Object.keys(mod.default || {}));
+    throw new Error('makeWASocket is not a function after import (got ' + typeof makeWASocket + ')');
+  }
+  console.log('[wa] Baileys loaded OK, makeWASocket=' + typeof makeWASocket);
 }
 
 // ---------------------------------------------------------------- config
