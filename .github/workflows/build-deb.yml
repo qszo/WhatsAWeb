@@ -1,0 +1,173 @@
+name: Build .deb
+
+# Builds Linked Chat for jailbroken iPhones/iPads and packages it as two .deb files:
+#   *_iphoneos-arm.deb    rootful  (installs to /Applications)
+#   *_iphoneos-arm64.deb  rootless (installs to /var/jb/Applications)
+#
+# Run it by hand:  Actions tab > "Build .deb" > Run workflow
+# Or publish a release by pushing a tag:  git tag v1.0.0 && git push origin v1.0.0
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (digits and dots, e.g. 1.0.0)
+        default: "1.0.0"
+      bundle_id:
+        description: Bundle identifier, also used as the package name
+        default: com.example.linkedchat
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-deb-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash   # bash with pipefail, so a failing xcodebuild is not hidden by `| tee`
+
+jobs:
+  build-app:
+    name: Build and fake-sign the app (macOS)
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out version and bundle id
+        id: meta
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_BUNDLE: ${{ inputs.bundle_id }}
+        run: |
+          if [ "$EVENT" = "push" ]; then VERSION="${REF_NAME#v}"; else VERSION="${IN_VERSION:-1.0.0}"; fi
+          BUNDLE_ID="${IN_BUNDLE:-com.example.linkedchat}"
+          echo "$VERSION" | grep -Eq '^[0-9][A-Za-z0-9.+~-]*$' || { echo "::error::Invalid version '$VERSION'. It must start with a digit, e.g. 1.0.0"; exit 1; }
+          echo "$BUNDLE_ID" | grep -Eq '^[A-Za-z0-9.-]+$' || { echo "::error::Invalid bundle id '$BUNDLE_ID'"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          echo "Building version $VERSION with bundle id $BUNDLE_ID"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install build tools
+        run: |
+          brew install xcodegen ldid-procursus
+          xcodebuild -version
+          node --version
+
+      - name: Bundle the server and download Node.js for iOS
+        run: bash ios-app/scripts/prepare.sh
+
+      - name: Generate the Xcode project
+        working-directory: ios-app
+        run: xcodegen generate
+
+      - name: Build the app (unsigned)
+        env:
+          BUNDLE_ID: ${{ steps.meta.outputs.bundle_id }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          xcodebuild \
+            -project ios-app/LinkedChat.xcodeproj \
+            -scheme LinkedChat \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            MARKETING_VERSION="$VERSION" \
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Fake-sign with ldid (what jailbroken devices expect)
+        run: |
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/LinkedChat.app"
+          test -d "$APP" || { echo "::error::Built app not found at $APP"; exit 1; }
+          EXE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          FW="$APP/Frameworks/NodeMobile.framework/NodeMobile"
+          test -f "$FW" || { echo "::error::NodeMobile.framework was not embedded in the app"; exit 1; }
+          test -f "$APP/nodejs-project/server.js" || { echo "::error::nodejs-project/server.js is missing from the app"; exit 1; }
+          file "$APP/$EXE" "$FW"
+          lipo -info "$APP/$EXE" "$FW"
+          rm -rf "$APP/_CodeSignature" "$APP/Frameworks/NodeMobile.framework/_CodeSignature"
+          ldid -S "$FW"
+          ldid -S "$APP/$EXE"
+          echo "App size: $(du -sh "$APP" | cut -f1)"
+          # Keep permissions and symlinks intact across upload-artifact by shipping a tarball.
+          COPYFILE_DISABLE=1 tar -C "$(dirname "$APP")" -czf "$RUNNER_TEMP/LinkedChat.app.tgz" "$(basename "$APP")"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkedChat-app
+          path: ${{ runner.temp }}/LinkedChat.app.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  package:
+    name: Package .deb files (rootful and rootless)
+    needs: build-app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # only used to attach the .debs to a release when a tag is pushed
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: LinkedChat-app
+          path: ${{ runner.temp }}/in
+
+      - name: Build the .deb files
+        env:
+          VERSION: ${{ needs.build-app.outputs.version }}
+        run: |
+          tar -xzf "$RUNNER_TEMP/in/LinkedChat.app.tgz" -C "$RUNNER_TEMP/in"
+          mkdir -p debs
+          for LAYOUT in rootful rootless; do
+            bash ios-app/scripts/make-deb.sh "$RUNNER_TEMP/in/LinkedChat.app" "$LAYOUT" "$VERSION" debs
+          done
+          for D in debs/*.deb; do
+            echo "::group::$D"
+            dpkg-deb -I "$D"
+            dpkg-deb -c "$D" | head -20
+            echo "::endgroup::"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkedChat-debs
+          path: debs/*.deb
+          if-no-files-found: error
+
+      - name: Attach to the GitHub release (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" debs/*.deb --clobber
+          else
+            gh release create "$TAG" debs/*.deb --title "$TAG" --generate-notes
+          fi
