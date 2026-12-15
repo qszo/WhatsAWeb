@@ -1,13 +1,13 @@
 {
   "name": "wa-oldios",
-  "version": "1.1.0",
-  "description": "WhatsApp linked-device web client that works on iOS 4-15 Safari (and embedded Node on iOS 13+)",
+  "version": "1.2.0",
+  "description": "WhatsApp linked-device web client for old iOS Safari + optional on-device Node",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "6.7.16",
+    "@whiskeysockets/baileys": "6.7.18",
     "express": "^4.19.2",
     "pino": "^8.21.0",
     "qrcode": "^1.5.3"

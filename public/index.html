@@ -64,6 +64,8 @@ button[disabled] { background: #9bbdb8; }
     <div id="linkMsg">Starting&hellip;</div>
     <div class="qr" id="qrBox"></div>
     <p class="muted" id="qrHelp" style="display:none">On the phone that has WhatsApp: Settings &rarr; Linked devices &rarr; Link a device, then scan this code.</p>
+    <p style="margin-top:12px"><button type="button" id="resetBtn">Reset session</button></p>
+    <p class="muted">If it stays on &ldquo;Connecting&hellip;&rdquo; for more than a minute, tap Reset session.</p>
   </div>
   <div class="card">
     <b>Or link with a phone number</b>
@@ -256,6 +258,19 @@ button[disabled] { background: #9bbdb8; }
       } else {
         $('pairErr').appendChild(document.createTextNode((d && d.error) || 'Request failed.'));
       }
+    });
+    return false;
+  };
+
+  $('resetBtn').onclick = function () {
+    if (!confirm('Clear the WhatsApp session and start over?')) return;
+    $('resetBtn').disabled = true;
+    xhr('POST', '/api/reset', {}, function (code, d) {
+      $('resetBtn').disabled = false;
+      clear($('linkMsg'));
+      $('linkMsg').appendChild(document.createTextNode(code === 200 ? 'Session cleared. Reconnecting…' : 'Reset failed.'));
+      clear($('qrBox'));
+      clear($('pairCode'));
     });
     return false;
   };

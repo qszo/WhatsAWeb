@@ -69,7 +69,7 @@ if (!PASSWORD) {
   passwordGenerated = true;
 }
 
-const logger = pino({ level: process.env.LOG_LEVEL || 'silent' });
+const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 
 // ---------------------------------------------------------------- state
 const wa = {
@@ -165,23 +165,45 @@ async function connect() {
   console.log('[wa] connect() starting, AUTH_DIR=' + AUTH_DIR);
   wa.lastError = null;
   wa.connectingSince = Date.now();
+  wa.qr = null;
+  wa.pairingCode = null;
+
+  // If we have been stuck connecting with no QR for a long time on a previous
+  // attempt, wipe auth so we get a clean QR instead of a zombie session.
+  try {
+    if (fs.existsSync(AUTH_DIR)) {
+      const files = fs.readdirSync(AUTH_DIR);
+      console.log('[wa] auth files:', files.join(', ') || '(empty)');
+    }
+  } catch (e) {}
 
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  let version;
+
+  // Prefer a live WA Web version. Fall back to a recent known-good tuple if
+  // the phone cannot reach the version endpoint (common on restricted networks).
+  let version = [2, 3000, 1025190524];
   try {
-    // Bound the version fetch so a slow/blocked network does not hang forever.
     const vPromise = fetchLatestBaileysVersion();
     const timeout = new Promise(function (_, reject) {
-      setTimeout(function () { reject(new Error('version fetch timeout')); }, 8000);
+      setTimeout(function () { reject(new Error('version fetch timeout')); }, 6000);
     });
-    version = (await Promise.race([vPromise, timeout])).version;
-    console.log('[wa] baileys version', version && version.join('.'));
+    const result = await Promise.race([vPromise, timeout]);
+    if (result && result.version) {
+      version = result.version;
+      console.log('[wa] using fetched version', version.join('.'));
+    }
   } catch (e) {
-    console.log('[wa] fetchLatestBaileysVersion failed, using library default:', e && e.message);
-    version = undefined;
+    console.log('[wa] version fetch failed, using fallback', version.join('.'), '-', e && e.message);
   }
 
   wa.status = 'connecting';
+
+  // Close any previous socket cleanly
+  if (sock) {
+    try { sock.ev.removeAllListeners(); sock.end(undefined); } catch (e) {}
+    sock = null;
+  }
+
   const s = makeWASocket({
     version: version,
     auth: auth,
@@ -190,9 +212,13 @@ async function connect() {
     printQRInTerminal: false,
     syncFullHistory: false,
     markOnlineOnConnect: false,
-    connectTimeoutMs: 30000,
-    defaultQueryTimeoutMs: 30000,
-    keepAliveIntervalMs: 15000
+    connectTimeoutMs: 45000,
+    defaultQueryTimeoutMs: 45000,
+    keepAliveIntervalMs: 20000,
+    retryRequestDelayMs: 500,
+    emitOwnEvents: false,
+    fireInitQueries: true,
+    generateHighQualityLinkPreview: false
   });
   sock = s;
 
@@ -202,9 +228,9 @@ async function connect() {
     console.log('[wa] connection.update', JSON.stringify({
       connection: u.connection,
       hasQr: !!u.qr,
-      isNewLogin: u.isNewLogin,
-      receivedPending: u.receivedPendingNotifications
+      isNewLogin: u.isNewLogin
     }));
+
     if (u.qr) {
       wa.status = 'qr';
       wa.lastError = null;
@@ -213,8 +239,10 @@ async function connect() {
         console.log('[wa] QR ready');
       } catch (e) {
         console.error('[wa] QR render failed', e && e.message);
+        wa.lastError = 'QR render failed: ' + (e && e.message);
       }
     }
+
     if (u.connection === 'open') {
       wa.status = 'connected';
       wa.qr = null;
@@ -225,27 +253,34 @@ async function connect() {
       reconnectDelay = 1000;
       console.log('[wa] connected as', wa.me);
     }
+
     if (u.connection === 'close') {
       const err = u.lastDisconnect && u.lastDisconnect.error;
       const code = err && err.output && err.output.statusCode;
       const msg = err && (err.message || (err.output && err.output.payload && err.output.payload.message));
       wa.qr = null;
       wa.pairingCode = null;
-      wa.lastError = (code ? ('code ' + code + ': ') : '') + (msg || 'connection closed');
+      wa.lastError = (code != null ? ('code ' + code + ': ') : '') + (msg || 'connection closed');
       console.log('[wa] connection closed', wa.lastError);
-      if (code === DisconnectReason.loggedOut) {
+
+      // restartRequired (515) = expected after QR scan; just reconnect
+      const restartRequired = code === 515 || code === DisconnectReason.restartRequired;
+      const loggedOut = code === DisconnectReason.loggedOut || code === 401;
+
+      if (loggedOut) {
         console.log('[wa] logged out; clearing session');
         wa.status = 'loggedout';
         wa.me = null;
-        try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch (e) {}
-        Object.keys(chats).forEach(function (k) { delete chats[k]; });
-        Object.keys(messages).forEach(function (k) { delete messages[k]; });
+        clearAuthAndMemory();
         setTimeout(function () { connect().catch(onConnectError); }, 1500);
       } else {
         wa.status = 'connecting';
-        console.log('[wa] retrying in ' + reconnectDelay + 'ms');
-        setTimeout(function () { connect().catch(onConnectError); }, reconnectDelay);
-        reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+        const delay = restartRequired ? 1000 : reconnectDelay;
+        console.log('[wa] retrying in ' + delay + 'ms');
+        setTimeout(function () { connect().catch(onConnectError); }, delay);
+        if (!restartRequired) {
+          reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+        }
       }
     }
   });
@@ -278,10 +313,34 @@ async function connect() {
   s.ev.on('messages.upsert', function (ev) {
     ev.messages.forEach(function (m) { addMessage(m, ev.type === 'notify'); });
   });
+
+  // Watchdog: if still connecting with no QR after 40s, wipe auth and retry once
+  setTimeout(function () {
+    if (wa.status === 'connecting' && !wa.qr && sock === s) {
+      console.log('[wa] watchdog: still connecting with no QR after 40s — clearing auth');
+      wa.lastError = 'No QR after 40s. Cleared session and retrying.';
+      try { s.ev.removeAllListeners(); s.end(undefined); } catch (e) {}
+      sock = null;
+      clearAuthAndMemory();
+      reconnectDelay = 1500;
+      setTimeout(function () { connect().catch(onConnectError); }, 1500);
+    }
+  }, 40000);
+}
+
+function clearAuthAndMemory() {
+  try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch (e) {}
+  try { fs.mkdirSync(AUTH_DIR, { recursive: true }); } catch (e) {}
+  Object.keys(chats).forEach(function (k) { delete chats[k]; });
+  Object.keys(messages).forEach(function (k) { delete messages[k]; });
+  Object.keys(contactNames).forEach(function (k) { delete contactNames[k]; });
+  Object.keys(groupNames).forEach(function (k) { delete groupNames[k]; });
 }
 
 function onConnectError(e) {
-  console.error('[wa] connect error:', e && e.message);
+  console.error('[wa] connect error:', e && (e.stack || e.message || e));
+  wa.lastError = 'connect error: ' + (e && e.message ? e.message : String(e));
+  wa.status = 'connecting';
   setTimeout(function () { connect().catch(onConnectError); }, reconnectDelay);
   reconnectDelay = Math.min(reconnectDelay * 2, 30000);
 }
@@ -405,6 +464,27 @@ app.post('/api/logout', auth, async function (req, res) {
   try {
     if (sock && wa.status === 'connected') await sock.logout();
   } catch (e) { /* the close handler resets state */ }
+  res.json({ ok: true });
+});
+
+// Force-clear session and reconnect (use when stuck on "Connecting…")
+app.post('/api/reset', auth, async function (req, res) {
+  console.log('[wa] /api/reset requested');
+  try {
+    if (sock) {
+      try { sock.ev.removeAllListeners(); sock.end(undefined); } catch (e) {}
+      sock = null;
+    }
+  } catch (e) {}
+  clearAuthAndMemory();
+  wa.status = 'connecting';
+  wa.qr = null;
+  wa.pairingCode = null;
+  wa.me = null;
+  wa.lastError = 'Session reset by user';
+  wa.connectingSince = Date.now();
+  reconnectDelay = 1000;
+  setTimeout(function () { connect().catch(onConnectError); }, 500);
   res.json({ ok: true });
 });
 
