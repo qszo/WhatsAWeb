@@ -6,6 +6,8 @@ name: Build .deb
 #
 # Run it by hand:  Actions tab > "Build .deb" > Run workflow
 # Or publish a release by pushing a tag:  git tag v1.0.0 && git push origin v1.0.0
+# (a plain tag like 1.0.0 works too). Already made a release by hand? Run the workflow and enter its tag
+# in the release_tag box: the .deb files are attached to that release.
 #
 # After a successful run the packages are also published as an APT repository on the gh-pages branch
 # (GitHub Pages: Settings > Pages > Deploy from a branch > gh-pages / root), so they can be added to
@@ -13,7 +15,7 @@ name: Build .deb
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "[0-9]*"]   # v1.0.0 or 1.0.0
   workflow_dispatch:
     inputs:
       version:
@@ -22,6 +24,9 @@ on:
       bundle_id:
         description: Bundle identifier, also used as the package name
         default: com.qszo.whatsaweb
+      release_tag:
+        description: Optional. Existing release tag (e.g. 1.0.0) to attach the .deb files to
+        default: ""
 
 permissions:
   contents: read
@@ -167,11 +172,11 @@ jobs:
           path: debs/*.deb
           if-no-files-found: error
 
-      - name: Attach to the GitHub release (tag pushes only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Attach to the GitHub release (tag pushes, or the release_tag you named)
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" debs/*.deb --clobber
