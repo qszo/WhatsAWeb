@@ -43,6 +43,16 @@ Filza, or `scp`). Open it in Filza and tap *Install*, or open it with Sileo/Zebr
 `dpkg -i file.deb` (rootless: `/var/jb/usr/bin/dpkg -i file.deb`). The package runs `uicache` so the icon
 appears; if it doesn't, respring.
 
+**Install from a Sileo/Zebra/Cydia repo (updates included).** Each successful run also publishes the packages
+as an APT repository on the `gh-pages` branch. Turn it on once: *Settings → Pages → Build and deployment →
+Deploy from a branch → `gh-pages` / `/ (root)`*. Then open `https://<your-user>.github.io/<repo>/` on the
+device and tap the button for your jailbreak, or add the URL by hand:
+
+* rootless: `https://<your-user>.github.io/<repo>/rootless/`
+* rootful: `https://<your-user>.github.io/<repo>/rootful/`
+
+The repo only holds the latest version; older ones stay on the GitHub release page.
+
 Notes:
 
 * The app is **fake-signed with `ldid`**, not signed with an Apple certificate. That works on jailbroken

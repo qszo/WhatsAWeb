@@ -6,6 +6,10 @@ name: Build .deb
 #
 # Run it by hand:  Actions tab > "Build .deb" > Run workflow
 # Or publish a release by pushing a tag:  git tag v1.0.0 && git push origin v1.0.0
+#
+# After a successful run the packages are also published as an APT repository on the gh-pages branch
+# (GitHub Pages: Settings > Pages > Deploy from a branch > gh-pages / root), so they can be added to
+# Sileo, Zebra or Cydia from  https://<user>.github.io/<repo>/
 
 on:
   push:
@@ -17,7 +21,7 @@ on:
         default: "1.0.0"
       bundle_id:
         description: Bundle identifier, also used as the package name
-        default: com.example.linkedchat
+        default: com.qszo.whatsaweb
 
 permissions:
   contents: read
@@ -49,7 +53,7 @@ jobs:
           IN_BUNDLE: ${{ inputs.bundle_id }}
         run: |
           if [ "$EVENT" = "push" ]; then VERSION="${REF_NAME#v}"; else VERSION="${IN_VERSION:-1.0.0}"; fi
-          BUNDLE_ID="${IN_BUNDLE:-com.example.linkedchat}"
+          BUNDLE_ID="${IN_BUNDLE:-com.qszo.whatsaweb}"
           echo "$VERSION" | grep -Eq '^[0-9][A-Za-z0-9.+~-]*$' || { echo "::error::Invalid version '$VERSION'. It must start with a digit, e.g. 1.0.0"; exit 1; }
           echo "$BUNDLE_ID" | grep -Eq '^[A-Za-z0-9.-]+$' || { echo "::error::Invalid bundle id '$BUNDLE_ID'"; exit 1; }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -174,3 +178,39 @@ jobs:
           else
             gh release create "$TAG" debs/*.deb --title "$TAG" --generate-notes
           fi
+
+  publish-repo:
+    name: Publish APT repo (gh-pages branch)
+    needs: [build-app, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # pushes the gh-pages branch
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: LinkedChat-debs
+          path: ${{ runner.temp }}/debs
+
+      - name: Build the APT repository
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          OWNER_LC="$(echo "$OWNER" | tr 'A-Z' 'a-z')"
+          bash ios-app/scripts/make-apt-repo.sh "$RUNNER_TEMP/debs" "$RUNNER_TEMP/site" "https://${OWNER_LC}.github.io/${REPO_NAME}"
+
+      - name: Publish to the gh-pages branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build-app.outputs.version }}
+        run: |
+          # A fresh single-commit branch each time, so old package versions don't pile up in git history.
+          cd "$RUNNER_TEMP/site"
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Publish APT repo for version $VERSION"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
