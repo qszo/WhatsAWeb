@@ -219,7 +219,11 @@ button[disabled] { background: #9bbdb8; }
     }
     var msg = 'Starting…';
     if (d.status === 'qr') msg = 'Scan this QR code with another phone that has WhatsApp.';
-    else if (d.status === 'connecting') msg = 'Connecting to WhatsApp…';
+    else if (d.status === 'connecting') {
+      msg = 'Connecting to WhatsApp…';
+      if (d.lastError) msg += ' (' + d.lastError + ')';
+      else if (d.connectingForMs && d.connectingForMs > 15000) msg += ' (still trying — check network / node.log)';
+    }
     else if (d.status === 'loggedout') msg = 'Logged out. Getting a new QR code…';
     clear($('linkMsg')); $('linkMsg').appendChild(document.createTextNode(msg));
 

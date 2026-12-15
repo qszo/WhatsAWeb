@@ -76,7 +76,9 @@ const wa = {
   status: 'starting', // starting | qr | connecting | connected | loggedout
   qr: null,           // data: URL (PNG) of the current QR code
   pairingCode: null,
-  me: null
+  me: null,
+  lastError: null,
+  connectingSince: null
 };
 
 let sock = null;
@@ -160,11 +162,24 @@ function addMessage(m, countUnread) {
 
 // ------------------------------------------------------------ WhatsApp
 async function connect() {
+  console.log('[wa] connect() starting, AUTH_DIR=' + AUTH_DIR);
+  wa.lastError = null;
+  wa.connectingSince = Date.now();
+
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   let version;
   try {
-    version = (await fetchLatestBaileysVersion()).version;
-  } catch (e) { /* fall back to library default */ }
+    // Bound the version fetch so a slow/blocked network does not hang forever.
+    const vPromise = fetchLatestBaileysVersion();
+    const timeout = new Promise(function (_, reject) {
+      setTimeout(function () { reject(new Error('version fetch timeout')); }, 8000);
+    });
+    version = (await Promise.race([vPromise, timeout])).version;
+    console.log('[wa] baileys version', version && version.join('.'));
+  } catch (e) {
+    console.log('[wa] fetchLatestBaileysVersion failed, using library default:', e && e.message);
+    version = undefined;
+  }
 
   wa.status = 'connecting';
   const s = makeWASocket({
@@ -174,43 +189,61 @@ async function connect() {
     browser: Browsers.ubuntu('Chrome'),
     printQRInTerminal: false,
     syncFullHistory: false,
-    markOnlineOnConnect: false
+    markOnlineOnConnect: false,
+    connectTimeoutMs: 30000,
+    defaultQueryTimeoutMs: 30000,
+    keepAliveIntervalMs: 15000
   });
   sock = s;
 
   s.ev.on('creds.update', saveCreds);
 
   s.ev.on('connection.update', async function (u) {
+    console.log('[wa] connection.update', JSON.stringify({
+      connection: u.connection,
+      hasQr: !!u.qr,
+      isNewLogin: u.isNewLogin,
+      receivedPending: u.receivedPendingNotifications
+    }));
     if (u.qr) {
       wa.status = 'qr';
+      wa.lastError = null;
       try {
         wa.qr = await QRCode.toDataURL(u.qr, { margin: 2, width: 320 });
-      } catch (e) { /* ignore */ }
+        console.log('[wa] QR ready');
+      } catch (e) {
+        console.error('[wa] QR render failed', e && e.message);
+      }
     }
     if (u.connection === 'open') {
       wa.status = 'connected';
       wa.qr = null;
       wa.pairingCode = null;
       wa.me = s.user ? s.user.id : null;
+      wa.lastError = null;
+      wa.connectingSince = null;
       reconnectDelay = 1000;
       console.log('[wa] connected as', wa.me);
     }
     if (u.connection === 'close') {
       const err = u.lastDisconnect && u.lastDisconnect.error;
       const code = err && err.output && err.output.statusCode;
+      const msg = err && (err.message || (err.output && err.output.payload && err.output.payload.message));
       wa.qr = null;
       wa.pairingCode = null;
+      wa.lastError = (code ? ('code ' + code + ': ') : '') + (msg || 'connection closed');
+      console.log('[wa] connection closed', wa.lastError);
       if (code === DisconnectReason.loggedOut) {
         console.log('[wa] logged out; clearing session');
         wa.status = 'loggedout';
         wa.me = null;
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+        try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch (e) {}
         Object.keys(chats).forEach(function (k) { delete chats[k]; });
         Object.keys(messages).forEach(function (k) { delete messages[k]; });
         setTimeout(function () { connect().catch(onConnectError); }, 1500);
       } else {
         wa.status = 'connecting';
-        console.log('[wa] connection closed (code ' + code + '), retrying in ' + reconnectDelay + 'ms');
+        console.log('[wa] retrying in ' + reconnectDelay + 'ms');
         setTimeout(function () { connect().catch(onConnectError); }, reconnectDelay);
         reconnectDelay = Math.min(reconnectDelay * 2, 30000);
       }
@@ -295,7 +328,15 @@ function auth(req, res, next) {
 const JID_RE = /^(\d{5,20}(:\d+)?@(s\.whatsapp\.net|lid)|[\d-]+@g\.us)$/;
 
 app.get('/api/status', auth, function (req, res) {
-  res.json({ status: wa.status, qr: wa.qr, pairingCode: wa.pairingCode, me: wa.me });
+  res.json({
+    status: wa.status,
+    qr: wa.qr,
+    pairingCode: wa.pairingCode,
+    me: wa.me,
+    lastError: wa.lastError || null,
+    connectingForMs: wa.connectingSince ? (Date.now() - wa.connectingSince) : null,
+    hasSock: !!sock
+  });
 });
 
 app.post('/api/pair', auth, async function (req, res) {
@@ -303,14 +344,21 @@ app.post('/api/pair', auth, async function (req, res) {
   if (phone.length < 7 || phone.length > 15) {
     return res.status(400).json({ error: 'Enter the full number with country code, digits only.' });
   }
-  if (!sock || wa.status === 'connected') {
-    return res.status(409).json({ error: 'Not ready to pair right now.' });
+  if (!sock) {
+    return res.status(409).json({ error: 'Server is still starting. Wait a few seconds and try again.' });
   }
+  if (wa.status === 'connected') {
+    return res.status(409).json({ error: 'Already linked. Log out first if you want to re-pair.' });
+  }
+  // Baileys accepts requestPairingCode while the socket is connecting or showing QR.
   try {
+    console.log('[wa] requestPairingCode for', phone);
     const code = await sock.requestPairingCode(phone);
     wa.pairingCode = code;
+    console.log('[wa] pairing code issued');
     res.json({ code: code });
   } catch (e) {
+    console.error('[wa] pairing failed:', e && e.message);
     res.status(500).json({ error: 'Could not get a pairing code: ' + (e && e.message) });
   }
 });
