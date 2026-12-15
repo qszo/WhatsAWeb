@@ -3,18 +3,38 @@
 /*
  * WA Old-iOS bridge
  * -----------------
- * Runs a WhatsApp "linked device" session on a server (using the unofficial
- * Baileys library) and exposes a tiny JSON API. The browser client in
- * /public is plain ES5 so it works on Safari from iOS 4 up to iOS 15+.
+ * Runs a WhatsApp "linked device" session (Baileys) and exposes a tiny JSON API.
+ * Designed to run both on a normal Node 18/20 server and inside nodejs-mobile on iOS 13+.
  *
- * NOTE: Unofficial clients are against WhatsApp's Terms of Service and the
- * linked account can be restricted or banned. Use at your own risk.
+ * iOS notes:
+ * - nodejs-mobile has no WebAssembly. Anything that pulls undici/fetch will crash the process.
+ * - We force --no-experimental-fetch via NODE_OPTIONS from the native side.
+ * - Pin Baileys to 6.7.x range that still works reasonably on Node 18.
  */
+
 
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+
+// --- nodejs-mobile / old-Node safety ---------------------------------
+// Some Baileys deps expect Web Crypto. Node 18 has crypto.webcrypto.
+if (!globalThis.crypto) {
+  try { globalThis.crypto = crypto.webcrypto; } catch (e) { /* ignore */ }
+}
+// Guard against accidental process.exit that would kill the whole iOS app.
+const _realExit = process.exit;
+process.exit = function (code) {
+  console.error('[wa] process.exit(' + code + ') blocked on mobile; continuing');
+};
+process.on('uncaughtException', function (err) {
+  console.error('[wa] uncaughtException:', err && (err.stack || err.message || err));
+});
+process.on('unhandledRejection', function (reason) {
+  console.error('[wa] unhandledRejection:', reason);
+});
+
 const express = require('express');
 const pino = require('pino');
 const QRCode = require('qrcode');

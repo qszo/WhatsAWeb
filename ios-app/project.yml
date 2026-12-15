@@ -4,15 +4,17 @@ name: LinkedChat
 options:
   bundleIdPrefix: com.qszo
   deploymentTarget:
-    iOS: "13.0"   # NodeMobile.xcframework (v18.20.4) is built for iOS 13.0 and newer, arm64 only
+    iOS: "13.0"   # NodeMobile.xcframework is built for iOS 13.0+ arm64 only
 settings:
   base:
     SWIFT_VERSION: "5.0"
     ENABLE_BITCODE: NO
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
-    # Put your Apple Team ID here (Xcode > Settings > Accounts), or choose it in Signing & Capabilities.
     DEVELOPMENT_TEAM: ""
+    IPHONEOS_DEPLOYMENT_TARGET: "13.0"
+    CLANG_ENABLE_MODULES: YES
+    ALWAYS_SEARCH_USER_PATHS: NO
 targets:
   LinkedChat:
     type: application
@@ -31,6 +33,10 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: App/App-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: gnu++17
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "2"
+        # Helps older Xcode / iOS 14 toolchains
+        GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) NODE_EDITOR=0"
     info:
       path: Config/Info.plist
       properties:
@@ -47,4 +53,4 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true   # lets the in-app web view talk to the on-device server at 127.0.0.1
+          NSAllowsLocalNetworking: true
