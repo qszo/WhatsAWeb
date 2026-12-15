@@ -150,7 +150,10 @@ jobs:
           for D in debs/*.deb; do
             echo "::group::$D"
             dpkg-deb -I "$D"
-            dpkg-deb -c "$D" | head -20
+            # Write the listing to a file first: piping straight into `head` closes the pipe early,
+            # dpkg-deb then reports a write error, and pipefail turns that into a failed job.
+            dpkg-deb -c "$D" > "$RUNNER_TEMP/contents.txt"
+            head -20 "$RUNNER_TEMP/contents.txt"
             echo "::endgroup::"
           done
 
