@@ -1,0 +1,12 @@
+Origin: Linked Chat
+Label: Linked Chat (rootless)
+Suite: stable
+Version: 1.0
+Codename: ios
+Architectures: iphoneos-arm64
+Components: main
+Description: Linked Chat packages for rootless jailbreaks
+SHA256:
+ a186cbe1bb03d587756aca0394e57f571510f3ff6e4a02b26ecb00acaa3c8ecd 569 Packages
+ d082cff439fa6b1171dd7e1db8ee86c4969798942a5a1aa2ac7e680f9609816f 401 Packages.gz
+ d9f87089aa8b1c996d5660ecdff9f4f3c16d709f45f822fa296272b5cb95ea62 429 Packages.bz2

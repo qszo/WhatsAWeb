@@ -1,0 +1,16 @@
+Package: com.qszo.whatsaweb
+Version: 1.0.4
+Architecture: iphoneos-arm64
+Maintainer: Linked Chat <noreply@example.invalid>
+Installed-Size: 149044
+Depends: firmware (>= 13.0)
+Filename: ./com.qszo.whatsaweb_1.0.4_iphoneos-arm64.deb
+Size: 30008134
+MD5sum: 622b5934b557f9b7cd47ed912441c995
+SHA1: 63f0125b837b4a21d44c9ef5673b380f97fc63f6
+SHA256: 5d538db5c2e2b38d41b308d4893ebd04601379dde64c5d6d07d9daf09743dc04
+Section: Applications
+Description: WhatsApp linked-device client that runs entirely on this device
+Author: Linked Chat <noreply@example.invalid>
+Name: Linked Chat
+
